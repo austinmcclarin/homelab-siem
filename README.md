@@ -1,77 +1,40 @@
-# Homelab SIEM: Wazuh Endpoint Security Project
+# Investigating SSH failures with Wazuh
 
-I built this project to demonstrate a complete blue-team workflow with Wazuh on a real Debian homelab endpoint. Rather than stopping at deployment, I used the SIEM to establish a baseline, investigate vulnerability findings, harden SSH, manually validate an SCA finding that did not match the endpoint check, configure File Integrity Monitoring, investigate controlled SSH failures, create a custom correlation rule, and verify Wazuh Active Response.
+After I hardened SSH on a Debian endpoint in my homelab, I ran into a problem with my detection rules. The endpoint was logging failed public-key attempts, but the response I expected never triggered.
 
-## What this project demonstrates
+I wanted to keep the SSH configuration in place. That meant following an authentication failure from the endpoint through Wazuh and finding out where the detection stopped.
 
-- Wazuh manager deployment and Linux agent onboarding
-- Vulnerability investigation and remediation decision-making
-- CIS-based Security Configuration Assessment
-- SSH hardening and effective-configuration verification
-- Manual validation of a disputed SCA finding
-- Linux account and SSH-access review
-- Real-time File Integrity Monitoring
-- SSH authentication-event triage
-- Custom repeated-event correlation
-- MITRE ATT&CK mapping
-- Wazuh `firewall-drop` Active Response
-- Evidence collection and technical documentation
+## From one event to a temporary block
 
-## Lab architecture
+1. **Identify the event.** I generated controlled authentication failures and confirmed that Wazuh rule `5716` detected each one as a failed public-key attempt.
+2. **Correlate repeated failures.** I wrote rule `100120` around the event my endpoint actually produced. I set the frequency to three and the alert level to 10.
+3. **Verify the response.** I found the correlation alert and then checked separately for the `Host Blocked by firewall-drop Active Response` event.
+4. **Check recovery.** I successfully reconnected over SSH after the temporary response window expired.
 
-![Homelab SIEM architecture](architecture/homelab-siem-architecture.png)
+[Individual event](evidence/05-ssh-detection/rule-5716-event-details.png) · [Correlation evidence](evidence/05-ssh-detection/rule-100120-correlation-event-list.png) · [Active Response event](evidence/06-active-response/firewall-drop-host-blocked-event.png)
 
-The public documentation intentionally omits numerical internal IP addresses.
+## What changed after hardening
 
-## Key results
+I started with a CIS-based Security Configuration Assessment (SCA) and compared the results after my changes. I also used `sshd -T` to check the settings the SSH daemon would actually use.
 
-| Area | Result |
-|---|---|
-| Wazuh endpoint onboarding | Confirmed |
-| Initial SCA baseline | 45% — 86 passed / 102 failed / 19 N/A |
-| Final SCA state | 49% — 93 passed / 95 failed / 19 N/A |
-| SSH MAC hardening | SCA 33168 passed |
-| SSH forwarding hardening | SCA 33161 passed |
-| SCA 33300 | Remained failed in Wazuh; the manual `/etc/passwd` check did not reproduce the reported condition |
-| Legacy `hermes` account | Still present; documented as deferred cleanup |
-| FIM modification detection | Confirmed |
-| FIM restoration detection | Confirmed |
-| SSH authentication detection | Rule 5716 confirmed |
-| Custom SSH correlation | Rule 100120, level 10, frequency 3 |
-| Active Response | Wazuh recorded `Host Blocked by firewall-drop Active Response` |
-| SSH restoration | Successfully reconnected after the temporary response window |
+| Assessment | Passed | Failed | Not applicable | Wazuh score |
+| --- | ---: | ---: | ---: | ---: |
+| [Baseline](evidence/01-baseline/sca-initial-baseline-45-percent.png) | 86 | 102 | 19 | 45% |
+| [After hardening](evidence/03-security-hardening/sca-final-score-49-percent.png) | 93 | 95 | 19 | 49% |
 
-## Evidence highlights
+The SSH checks for message authentication codes (`33168`) and forwarding (`33161`) both passed. Another result took more investigation. Wazuh continued to report check `33300` as failed, but my manual review of `/etc/passwd` didn’t reproduce the condition. I kept the failed result in the report alongside my [validation evidence](docs/03-security-hardening.md).
 
-### Final endpoint overview
+## What I could verify
 
-![Wazuh endpoint overview](evidence/01-baseline/wazuh-endpoint-overview.png)
+I tested File Integrity Monitoring by changing a file and restoring it. Wazuh recorded both changes, and the [line-level comparison](evidence/04-file-integrity-monitoring/fim-modification-diff-no-to-yes.png) showed exactly what changed. I hadn’t enabled user attribution on that test path, so I couldn’t use those events to establish who made the edit.
 
-### SCA improvement
+I also compared the installed packages with the running kernel. I left several kernel findings open for monitoring and documented a legacy account that still needed review.
 
-![Initial SCA baseline](evidence/01-baseline/sca-initial-baseline-45-percent.png)
+This was a controlled exercise on one Debian endpoint. The most useful lesson for me was to check each stage independently. Seeing an authentication alert told me the agent was reporting. I still needed separate evidence that the correlation rule fired, the response ran and access returned.
 
-![Final SCA score](evidence/03-security-hardening/sca-final-score-49-percent.png)
+## Project records
 
-### File Integrity Monitoring
-
-![FIM line-level modification](evidence/04-file-integrity-monitoring/fim-modification-diff-no-to-yes.png)
-
-### SSH correlation and Active Response
-
-![Rule 100120 correlation](evidence/05-ssh-detection/rule-100120-correlation-event-list.png)
-
-![Host blocked by firewall-drop Active Response](evidence/06-active-response/firewall-drop-host-blocked-event.png)
-
-## Documentation
-
-- [Full project documentation](docs/PROJECT_DOCUMENTATION.md)
-- [Evidence index](docs/EVIDENCE_INDEX.md)
-
-## Scope and limitations
-
-This was a single-endpoint homelab project, not an enterprise SOC deployment. The selected kernel CVEs remained monitoring items rather than being claimed as fully remediated. FIM who-data was not enabled for the dedicated demonstration path. The `hermes` account remains a documented cleanup item. The SSH attack sequence was controlled testing, not a real intrusion.
-
-## Project status
-
-The technical workflow is complete and documented. The remaining `hermes` account cleanup is intentionally tracked as an unresolved access-management finding rather than being presented as completed remediation.
+- [Architecture diagram](architecture/homelab-siem-architecture.png) and [endpoint baseline](docs/01-baseline.md)
+- [Vulnerability review](docs/02-vulnerability-management.md) and [file integrity tests](docs/04-file-integrity-monitoring.md)
+- [SSH detection](docs/05-ssh-detection.md) and [Active Response](docs/06-active-response.md)
+- [Findings and limitations](docs/07-findings-results-lessons.md), [full report](docs/PROJECT_DOCUMENTATION.md) and [evidence index](docs/EVIDENCE_INDEX.md)
